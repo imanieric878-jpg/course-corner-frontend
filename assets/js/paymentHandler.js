@@ -11,6 +11,28 @@ class PaymentHandler {
 
     // Base configuration is handled in the first constructor
 
+    // Capture current KCSE grades for Grade-Locked Re-View hashing on the backend
+    getCurrentGrades() {
+        try {
+            if (typeof window.getStudentGrades === 'function') {
+                const g = window.getStudentGrades();
+                if (g && typeof g === 'object' && Object.keys(g).length > 0) {
+                    return g;
+                }
+            }
+            const grades = {};
+            document.querySelectorAll('.grade-select').forEach((select) => {
+                if (select.id && select.value) {
+                    grades[select.id] = select.value;
+                }
+            });
+            return Object.keys(grades).length > 0 ? grades : null;
+        } catch (e) {
+            console.warn('Could not read grades for payment lock:', e.message);
+            return null;
+        }
+    }
+
     // Validate referral code (simplified)
     async validateReferralCode(code) {
         if (!code || code.trim() === '') {
@@ -46,6 +68,7 @@ class PaymentHandler {
                     category,
                     amount: parseInt(amount),
                     referralCode, // Pass the referral code to the backend
+                    grades: this.getCurrentGrades(),
                     buyerUid: null
                 })
             });
@@ -60,10 +83,14 @@ class PaymentHandler {
             this.sessionId = data.data.sessionId;
             this.checkoutRequestId = data.data.checkoutRequestId;
             this.authorizationUrl = data.data.authorizationUrl || null;
+            this.isPaymentCompleted = false;
             localStorage.setItem('paymentSessionId', this.sessionId);
             localStorage.setItem('paymentCheckoutRequestId', this.checkoutRequestId);
+            localStorage.removeItem('verifiedMpesaCode');
             if (this.authorizationUrl) {
                 localStorage.setItem('paymentAuthUrl', this.authorizationUrl);
+            } else {
+                localStorage.removeItem('paymentAuthUrl');
             }
             console.log('Payment initiated. Session ID:', this.sessionId, 'Auth URL:', this.authorizationUrl);
 
@@ -456,7 +483,8 @@ class PaymentHandler {
                 body: JSON.stringify({ 
                     mpesaCode: mpesaCode.toUpperCase(), 
                     category,
-                    sessionId: this.sessionId // Pass session context
+                    sessionId: this.sessionId, // Pass session context
+                    grades: this.getCurrentGrades() // Enables Grade-Locked Re-View (same grades within 7 days)
                 })
             });
 
@@ -467,17 +495,19 @@ class PaymentHandler {
                 window.firebaseAuth.hideLoadingOverlay();
             }
 
-            if (data.success && data.hasAccess) {
+            if (data.success && (data.hasAccess === true || data.data?.status === 'completed')) {
                 // Found and verified payment
-                this.sessionId = data.data.sessionId;
+                this.sessionId = data.data?.sessionId || data.data?.reference || this.sessionId;
                 localStorage.setItem('paymentSessionId', this.sessionId);
-                localStorage.setItem('verifiedMpesaCode', mpesaCode.toUpperCase());
+                localStorage.setItem('verifiedMpesaCode', (data.data?.mpesaCode || mpesaCode).toUpperCase());
                 this.isPaymentCompleted = true;
 
                 // Show success
+                const successTitle = data.reView ? 'Report Unlocked Again!' : 'Payment Verified!';
+                const successNote = data.reView ? 'Re-opening your saved report' : 'Loading your results...';
                 if (window.firebaseAuth && window.firebaseAuth.showSuccessOverlay) {
-                    const message = mpesaCode ? `Ref: <b>${mpesaCode.toUpperCase()}</b><br>Loading your results...` : 'Loading your results...';
-                    window.firebaseAuth.showSuccessOverlay('Payment Verified!', message, 2500);
+                    const message = mpesaCode ? `Ref: <b>${mpesaCode.toUpperCase()}</b><br>${successNote}` : successNote;
+                    window.firebaseAuth.showSuccessOverlay(successTitle, message, 2500);
 
                     setTimeout(() => {
                         if (onSuccess && typeof onSuccess === 'function') {
@@ -487,8 +517,8 @@ class PaymentHandler {
                 } else {
                     await Swal.fire({
                         icon: 'success',
-                        title: 'Payment Verified!',
-                        text: 'Your payment has been verified. Loading your results...',
+                        title: successTitle,
+                        text: successNote,
                         timer: 2000,
                         showConfirmButton: false,
                         timerProgressBar: true
@@ -498,27 +528,41 @@ class PaymentHandler {
                         onSuccess();
                     }
                 }
-                return { success: true };
+                return { success: true, reView: Boolean(data.reView) };
             } else {
-                // Verification failed
+                // Verification failed — show accurate error title and server message
+                let errorTitle = 'Code Not Found';
+                if (data.expired) {
+                    errorTitle = 'Re-View Window Expired';
+                } else if (data.alreadyUsed) {
+                    errorTitle = 'Code Already Used';
+                } else if (data.tierMismatch || response.status === 403) {
+                    errorTitle = 'Package Mismatch';
+                } else if (data.invalidFormat || response.status === 400) {
+                    errorTitle = 'Invalid Code';
+                }
+
                 await Swal.fire({
                     icon: 'error',
-                    title: 'Verification Failed',
+                    title: errorTitle,
                     html: `
                         <p>${data.message || 'Could not verify this M-Pesa code.'}</p>
-                        ${data.usedAt ? '<p style="margin-top: 0.5rem; font-size: 0.85rem; color: #ef4444;"><i class="fas fa-exclamation-triangle"></i> This code was already used.</p>' : ''}
+                        ${data.alreadyUsed ? '<p style="margin-top: 0.5rem; font-size: 0.85rem; color: #ef4444;"><i class="fas fa-exclamation-triangle"></i> Each calculation report requires its own payment.</p>' : ''}
                     `,
-                    confirmButtonText: 'Try Again',
+                    confirmButtonText: data.alreadyUsed ? 'Make New Payment' : 'Try Again',
                     confirmButtonColor: '#10b981',
                     showCancelButton: true,
-                    cancelButtonText: 'Make New Payment'
+                    cancelButtonText: data.alreadyUsed ? 'Close' : 'Make New Payment'
                 }).then((result) => {
-                    if (!result.isConfirmed) {
-                        // User wants to make new payment
-                        this.processPayment(category, data.amount || 100, onSuccess);
+                    if (data.alreadyUsed && result.isConfirmed) {
+                        this.processPayment(category, data.amount || 199, onSuccess);
+                    } else if (!data.alreadyUsed && result.isConfirmed) {
+                        this.verifyExistingPayment(null, category, onSuccess);
+                    } else if (!data.alreadyUsed && result.dismiss === Swal.DismissReason.cancel) {
+                        this.processPayment(category, data.amount || 199, onSuccess);
                     }
                 });
-                return { success: false };
+                return { success: false, message: data.message, alreadyUsed: Boolean(data.alreadyUsed) };
             }
         } catch (error) {
             console.error('M-Pesa code verification error:', error);
@@ -537,19 +581,9 @@ class PaymentHandler {
         }
     }
 
-    // Legacy: Verify existing payment by phone or session
+    // Verify existing payment using M-Pesa transaction code (Option A: single-use per report)
     async verifyExistingPayment(phoneNumber, category, onSuccess) {
-        // --- NEW: Try to verify current session FIRST before asking for code ---
-        if (this.sessionId) {
-            try {
-                const autoResult = await this.verifyPaymentManually();
-                if (autoResult.success) return autoResult;
-            } catch (e) {
-                console.log('Background verification failed, prompting for code...');
-            }
-        }
-
-        // Prompt for M-Pesa code instead
+        // Always prompt for the transaction code so a previous completed session cannot unlock a new report for free
         const { value: mpesaCode } = await Swal.fire({
             title: '📱 Enter M-Pesa Code',
             width: window.innerWidth > 768 ? '850px' : '98%',
@@ -562,7 +596,7 @@ class PaymentHandler {
                     <input type="text" id="swal-mpesa-code" class="swal2-input" placeholder="e.g., SG722NMVXQ" 
                         style="margin: 0; width: 100%; box-sizing: border-box; text-transform: uppercase; font-family: monospace; font-size: 1.1rem; letter-spacing: 1px; height: 2.5em;">
                     <p style="margin-top: 0.5rem; font-size: 0.8rem; color: #9ca3af;">
-                        <i class="fas fa-info-circle"></i> Each code can only be used once to view results.
+                        <i class="fas fa-info-circle"></i> Re-view the exact same grades with this code for up to 7 days. Different grades require a new payment.
                     </p>
                 </div>
             `,
@@ -577,8 +611,8 @@ class PaymentHandler {
                     Swal.showValidationMessage('Please enter your M-Pesa transaction code');
                     return false;
                 }
-                if (code.length < 8) {
-                    Swal.showValidationMessage('M-Pesa codes are usually 10 characters long');
+                if (!/^[A-Z0-9_-]{6,64}$/.test(code)) {
+                    Swal.showValidationMessage('Please enter a valid code using only letters and numbers');
                     return false;
                 }
                 return code;
@@ -1072,108 +1106,6 @@ class PaymentHandler {
                 });
                 throw error;
             }
-        }
-    }
-
-    // Verify payment using M-Pesa receipt code entered by the user
-    async verifyExistingPayment(phoneNumber, category, onSuccess) {
-        const { value: mpesaCode } = await Swal.fire({
-            title: 'Enter M-Pesa Code',
-            html: `
-                <p style="color: #6b7280; font-size: 0.9rem; margin-bottom: 1rem;">
-                    Enter the M-Pesa confirmation code from your SMS (e.g. <strong>QGJ4K7LMSN</strong>)
-                </p>
-                <input id="mpesa-code-input" class="swal2-input" placeholder="e.g. QGJ4K7LMSN"
-                    style="text-transform: uppercase; letter-spacing: 2px; font-size: 1.1rem; font-weight: 600;"
-                    maxlength="12">
-            `,
-            confirmButtonText: 'Verify',
-            confirmButtonColor: '#16a34a',
-            showCancelButton: true,
-            cancelButtonText: 'Cancel',
-            focusConfirm: false,
-            preConfirm: () => {
-                const code = document.getElementById('mpesa-code-input')?.value?.trim().toUpperCase();
-                if (!code || code.length < 6) {
-                    Swal.showValidationMessage('Please enter a valid M-Pesa code');
-                    return false;
-                }
-                return code;
-            }
-        });
-
-        if (!mpesaCode) return; // User cancelled
-
-        // Show loading
-        Swal.fire({
-            title: 'Verifying...',
-            html: '<p>Checking your M-Pesa code with the system...</p>',
-            allowOutsideClick: false,
-            showConfirmButton: false,
-            didOpen: () => Swal.showLoading()
-        });
-
-        try {
-            const response = await fetch(`${this.serverUrl}/mpesa/verify-mpesa-code`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ mpesaCode, category })
-            });
-
-            const data = await response.json();
-
-            if (data.success && data.data?.status === 'completed') {
-                this.isPaymentCompleted = true;
-
-                if (window.firebaseAuth && window.firebaseAuth.showSuccessOverlay) {
-                    window.firebaseAuth.showSuccessOverlay(
-                        'Payment Verified!',
-                        `Code: <b>${mpesaCode}</b><br>Loading your results...`,
-                        3000
-                    );
-                } else {
-                    await Swal.fire({
-                        icon: 'success',
-                        title: 'Payment Verified!',
-                        html: `<p>Code <b>${mpesaCode}</b> confirmed. Loading your results...</p>`,
-                        timer: 2500,
-                        showConfirmButton: false,
-                        timerProgressBar: true
-                    });
-                }
-
-                setTimeout(() => {
-                    if (onSuccess && typeof onSuccess === 'function') onSuccess();
-                }, 3000);
-
-            } else {
-                Swal.fire({
-                    icon: 'error',
-                    title: 'Code Not Found',
-                    html: `
-                        <p>We could not find a completed payment for code <strong>${mpesaCode}</strong>.</p>
-                        <p style="margin-top: 0.75rem; font-size: 0.85rem; color: #6b7280;">
-                            If you just paid, it may take 30–60 seconds for the system to update. Please try again shortly.
-                        </p>
-                    `,
-                    confirmButtonText: 'Try Again',
-                    confirmButtonColor: '#16a34a',
-                    showCancelButton: true,
-                    cancelButtonText: 'Close'
-                }).then(retry => {
-                    if (retry.isConfirmed) {
-                        this.verifyExistingPayment(phoneNumber, category, onSuccess);
-                    }
-                });
-            }
-        } catch (err) {
-            console.error('Manual verification error:', err);
-            Swal.fire({
-                icon: 'error',
-                title: 'Verification Error',
-                text: 'Could not connect to the server. Please try again.',
-                confirmButtonColor: '#16a34a'
-            });
         }
     }
 
