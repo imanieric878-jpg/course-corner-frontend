@@ -20,7 +20,8 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-    <script src="assets/js/paymentHandler.js"></script>
+    <script src="paymentHandler.js"></script>
+    <script>if (!window.PaymentHandler) { document.write('<script src="assets/js/paymentHandler.js"><\/script>'); }</script>
 
     <!-- Styles -->
     <link rel="stylesheet" href="assets/css/style.css">
@@ -3528,12 +3529,12 @@
                     pdf.setFontSize(11);
                     pdf.setTextColor(...THEME.blue);
                     pdf.setFont(undefined, 'bold');
-                    pdf.text('https://forms.gle/5B3CzWgWVhTCYyGe8', 105, y, { align: 'center' });
+                    pdf.text('https://course-corner-psi.vercel.app/contact.html', 105, y, { align: 'center' });
 
                     y += 8;
                     pdf.setFontSize(9);
                     pdf.setTextColor(...THEME.gray);
-                    pdf.text('Or WhatsApp/Call: 0718 744780 | 0741 739262', 105, y, { align: 'center' });
+                    pdf.text('Or WhatsApp/Call: 0704 372636 (Main) | 0793 897315 | 0758 635706', 105, y, { align: 'center' });
 
                     y += 18;
                 }
@@ -3552,7 +3553,7 @@
                 y += 6;
                 pdf.setFontSize(11);
                 pdf.setTextColor(...THEME.primary);
-                pdf.text('0718 744780  |  0741 739262', 105, y, { align: 'center' });
+                pdf.text('0704 372636 (Main)  |  0793 897315  |  0758 635706', 105, y, { align: 'center' });
 
                 y += 12;
 
@@ -3783,7 +3784,7 @@
                 Swal.fire({
                     icon: 'success',
                     title: 'PDF Generated!',
-                    html: '<p>Your report has been downloaded.</p><p class="text-sm text-gray-500 mt-2">If you have any issues, contact us:</p><p class="font-bold text-green-600">0718 744780 | 0741 739262</p>',
+                    html: '<p>Your report has been downloaded.</p><p class="text-sm text-gray-500 mt-2">If you have any issues, contact us:</p><p class="font-bold text-green-600">0704 372636 (Main) | 0793 897315 | 0758 635706</p>',
                     confirmButtonColor: '#10b981'
                 });
 
@@ -3792,7 +3793,7 @@
                 Swal.fire({
                     icon: 'error',
                     title: 'PDF Generation Failed',
-                    html: '<p>Unable to generate PDF. Please try again.</p><p class="text-sm text-gray-500 mt-3">If the problem persists, contact us with your M-Pesa payment code:</p><p class="font-bold text-green-600 text-lg mt-2">0718 744780</p><p class="font-bold text-green-600 text-lg">0741 739262</p>',
+                    html: '<p>Unable to generate PDF. Please try again.</p><p class="text-sm text-gray-500 mt-3">If the problem persists, contact us with your M-Pesa payment code:</p><p class="font-bold text-green-600 text-lg mt-2">0704 372636 (Main)</p><p class="font-bold text-green-600 text-lg">0793 897315 | 0758 635706</p>',
                     confirmButtonColor: '#10b981'
                 });
             }
@@ -4184,8 +4185,8 @@
                     <ul>
                         <li><i class="fas fa-envelope"></i> imanieric878@gmail.com</li>
                         <li><i class="fas fa-phone"></i> 0704 372 636</li>
-                        <li><i class="fas fa-phone"></i> 0793 897 315</li>
-                        <li><i class="fas fa-phone"></i> 0758 635 706</li>
+                        <li><i class="fas fa-phone"></i> 0793 897315</li>
+                        <li><i class="fas fa-phone"></i> 0758 635706</li>
                     </ul>
                 </div>
             </div>
@@ -4203,7 +4204,7 @@
 
     <!-- WhatsApp Floating CTAs -->
     <div class="wa-floating-container">
-        <a href="https://chat.whatsapp.com/D8yWQLGUT1P6MvpVH2je16" target="_blank" class="wa-fab wa-fab-group"
+        <a href="https://wa.me/254704372636" target="_blank" class="wa-fab wa-fab-group"
             title="Join WhatsApp Group">
             <i class="fab fa-whatsapp"></i>
             <span>WhatsApp Group</span>
